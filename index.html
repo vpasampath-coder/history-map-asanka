@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="si">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>ඉතිහාසය සිතියම් අභ්‍යාසය - ත්‍රිමාණ පෙනුම</title>
+    <style>
+        body { font-family: sans-serif; text-align: center; background: #f0f2f5; margin: 0; padding: 10px; touch-action: manipulation; }
+        .container { display: flex; flex-direction: column; align-items: center; gap: 20px; }
+        
+        #map-container { 
+            position: relative; width: 400px; height: 560px; border: 3px solid #333; 
+            cursor: crosshair; background: white; overflow: hidden; 
+            touch-action: none; /* ජංගම දුරකථන වල scroll වීම වැලැක්වීමට අනිවාර්යයි */
+        }
+        
+        #map-img { width: 100%; height: 100%; position: absolute; top: 0; left: 0; z-index: 0; pointer-events: none; }
+        canvas { position: absolute; top: 0; left: 0; z-index: 1; }
+        .sidebar { width: 90%; max-width: 400px; background: white; padding: 15px; border-radius: 15px; text-align: left; box-shadow: 0 4px 15px rgba(0,0,0,0.2); }
+        
+        button { 
+            padding: 12px; margin: 6px 0; width: 100%; cursor: pointer; 
+            border: 1px solid rgba(255,255,255,0.3); border-radius: 10px; 
+            font-weight: bold; transition: 0.3s;
+            color: white;
+            background: linear-gradient(145deg, rgba(255,255,255,0.2), rgba(0,0,0,0.1));
+            box-shadow: 2px 2px 5px rgba(0,0,0,0.2), inset -1px -1px 2px rgba(255,255,255,0.3);
+            text-shadow: 1px 1px 1px rgba(0,0,0,0.3);
+        }
+        button:hover { filter: brightness(1.2); transform: translateY(-2px); }
+        button:active { transform: translateY(0); box-shadow: inset 2px 2px 5px rgba(0,0,0,0.3); }
+
+        .task-btn { background-color: #3498db !important; }
+        .active-task { background: #e67e22 !important; border: 2px solid #d35400; box-shadow: inset 3px 3px 6px rgba(0,0,0,0.4); }
+        h3 { color: #2c3e50; border-bottom: 1px solid #eee; padding-bottom: 5px; margin-top: 15px; }
+        .footer { margin-top: 20px; font-size: 14px; color: #555; }
+
+        @media print { .sidebar { display: none; } #map-container { border: none; } }
+    </style>
+</head>
+<body>
+
+    <h2 id="main-title">ශ්‍රී ලංකා සිතියම් අභ්‍යාසය</h2>
+    <div class="container">
+        <div id="map-container">
+            <img id="map-img" src="Slide2.JPG" alt="සිතියම">
+            <canvas id="mapCanvas" width="400" height="560"></canvas>
+        </div>
+
+        <div class="sidebar">
+            <h3>ශිෂ්‍ය අභ්‍යාස:</h3>
+            <div id="task-buttons-container"></div>
+            <button onclick="checkAnswers()" style="background:#27ae60; margin-top: 20px;">නිවැරදි දැයි පරීක්ෂා කරන්න</button>
+            <button onclick="resetStudentWork()" style="background:#e74c3c;">සියලුම සිසු වැඩ මකා දමන්න</button>
+
+            <div id="admin-section" style="border-top: 2px solid #ccc; margin-top: 20px; padding-top: 10px;">
+                <h3>පාලනය:</h3>
+                <button id="loginBtn" onclick="adminLogin()" style="background:#ff69b4;">පාලන බටනය (Login)</button>
+                <div id="admin-tools" style="display:none;">
+                    <button onclick="changeTitle()" style="background:#16a085;">ශීර්ෂය වෙනස් කරන්න</button>
+                    <button onclick="changeMapImage()" style="background:#16a085;">සිතියම වෙනස් කරන්න (URL)</button>
+                    <button onclick="setAdminMode('location')" style="background:#3498db;">ස්ථානයක් එක් කරන්න</button>
+                    <button onclick="setAdminMode('river')" style="background:#2980b9;">ගංගාවක් එක් කරන්න</button>
+                    <button onclick="saveData()" style="background:#8e44ad;">දත්ත සුරක්ෂිත කරන්න</button>
+                    <button onclick="setThreshold()" style="background:#f39c12;">දෝෂ සීමාව: <span id="thresholdVal">25</span>px</button>
+                    <button onclick="clearMap()" style="background:#95a5a6;">සිතියම පිරිසිදු කරන්න</button>
+                    <button onclick="window.print()" style="background:#2c3e50;">පිටුව මුද්‍රණය කරන්න</button>
+                    <button onclick="copyStudentLink()" style="background:#f1c40f; color:black;">ශිෂ්‍ය ලින්ක් එක කොපි කරන්න</button>
+                    <button onclick="logoutAdmin()" style="background:#7f8c8d;">පිටවන්න</button>
+                </div>
+            </div>
+            
+            <div class="footer">
+                <p>0716212325<br>Asanka sampath</p>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('mapCanvas');
+        const ctx = canvas.getContext('2d');
+        let isAdmin = false, adminMode = '', selectedTask = null, isDrawing = false, currentPath = [];
+        let teacherData = JSON.parse(localStorage.getItem('mapData')) || [];
+        let studentMarkings = [];
+        let threshold = 25;
+
+        window.onload = () => { 
+            const savedTitle = localStorage.getItem('appTitle');
+            if(savedTitle) document.getElementById('main-title').innerText = savedTitle;
+            const savedImg = localStorage.getItem('mapImgSrc');
+            if(savedImg) document.getElementById('map-img').src = savedImg;
+            
+            updateTaskButtons(); 
+            drawAll(); 
+        };
+
+        // Mobile Touch Events සහය ලබා දීම
+        canvas.addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            const touch = e.touches[0];
+            const rect = canvas.getBoundingClientRect();
+            handleMouseDown(touch.clientX - rect.left, touch.clientY - rect.top);
+        }, { passive: false });
+
+        canvas.addEventListener('touchmove', (e) => {
+            e.preventDefault();
+            const touch = e.touches[0];
+            const rect = canvas.getBoundingClientRect();
+            handleMouseMove(touch.clientX - rect.left, touch.clientY - rect.top);
+        }, { passive: false });
+
+        canvas.addEventListener('touchend', (e) => {
+            handleMouseUp();
+        }, { passive: false });
+
+        // Mouse Events (Desktop සඳහා)
+        canvas.onmousedown = (e) => { 
+            const rect = canvas.getBoundingClientRect(); 
+            handleMouseDown(e.clientX - rect.left, e.clientY - rect.top); 
+        };
+        canvas.onmousemove = (e) => { 
+            const rect = canvas.getBoundingClientRect(); 
+            handleMouseMove(e.clientX - rect.left, e.clientY - rect.top); 
+        };
+        canvas.onmouseup = () => handleMouseUp();
+
+        function handleMouseDown(x, y) {
+            // පවතින සලකුණු මකා දැමීම සඳහා පරීක්ෂා කිරීම
+            for(let i = studentMarkings.length - 1; i >= 0; i--) {
+                let m = studentMarkings[i];
+                let mx = (m.type === 'location') ? m.x : m.path[0].x;
+                let my = (m.type === 'location') ? m.y : m.path[0].y;
+                if (Math.hypot(x - mx, y - my) < 30) {
+                    studentMarkings.splice(i, 1);
+                    drawAll();
+                    return;
+                }
+            }
+
+            if (isAdmin && adminMode === 'location') {
+                const name = prompt("ස්ථානයේ නම:");
+                if (name) { teacherData.push({ type: 'location', name, x, y }); updateTaskButtons(); drawAll(); }
+            }
+            else if (isAdmin && adminMode === 'river') {
+                isDrawing = true;
+                currentPath = [{x, y}];
+            }
+            else if (selectedTask) {
+                if (selectedTask.type === 'location') {
+                    studentMarkings.push({ type: 'location', name: selectedTask.name, x, y });
+                    drawAll();
+                    selectedTask = null;
+                    resetTaskButtons();
+                }
+                else if (selectedTask.type === 'river') {
+                    isDrawing = true;
+                    currentPath = [{x, y}];
+                }
+            }
+        }
+
+        function handleMouseMove(x, y) {
+            if (isDrawing) {
+                currentPath.push({x, y});
+                drawAll();
+            }
+        }
+
+        function handleMouseUp() {
+            if (isDrawing) {
+                isDrawing = false;
+                if (isAdmin && adminMode === 'river') {
+                    const name = prompt("ගංගාවේ නම:");
+                    if (name) { teacherData.push({ type: 'river', name, path: currentPath }); updateTaskButtons(); drawAll(); }
+                } else if (selectedTask) {
+                    studentMarkings.push({ type: 'river', name: selectedTask.name, path: currentPath });
+                    drawAll();
+                    selectedTask = null;
+                    resetTaskButtons();
+                }
+            }
+        }
+
+        // පරිපාලක කාර්යයන්
+        function changeTitle() {
+            const newTitle = prompt("නව ශීර්ෂය ඇතුළත් කරන්න:");
+            if(newTitle) {
+                document.getElementById('main-title').innerText = newTitle;
+                localStorage.setItem('appTitle', newTitle);
+            }
+        }
+
+        function changeMapImage() {
+            const newUrl = prompt("සිතියම් රූපයේ URL එක ඇතුළත් කරන්න:");
+            if(newUrl) {
+                document.getElementById('map-img').src = newUrl;
+                localStorage.setItem('mapImgSrc', newUrl);
+            }
+        }
+
+        function updateTaskButtons() { 
+            const c = document.getElementById('task-buttons-container'); 
+            c.innerHTML = ""; 
+            teacherData.forEach((t, i) => { 
+                const b = document.createElement('button'); 
+                b.className = "task-btn"; 
+                b.innerText = (i + 1) + ". " + t.name; 
+                b.onclick = () => { 
+                    selectedTask = t; 
+                    document.querySelectorAll('.task-btn').forEach(x => x.classList.remove('active-task')); 
+                    b.classList.add('active-task');
+                }; 
+                c.appendChild(b); 
+            }); 
+        }
+
+        function drawSmoothRoute(path, color, width) {
+            if (path.length < 2) return;
+            ctx.beginPath();
+            ctx.strokeStyle = color;
+            ctx.lineWidth = width;
+            ctx.lineJoin = "round";
+            ctx.lineCap = "round";
+            ctx.moveTo(path[0].x, path[0].y);
+            for (let i = 1; i < path.length; i++) {
+                ctx.lineTo(path[i].x, path[i].y);
+            }
+            ctx.stroke();
+        }
+
+        function drawAll() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            if (isAdmin) {
+                teacherData.forEach(t => {
+                    if (t.type === 'location') {
+                        ctx.fillStyle = "blue"; ctx.beginPath(); ctx.arc(t.x, t.y, 4, 0, Math.PI * 2); ctx.fill();
+                        ctx.fillText(t.name, t.x + 5, t.y - 5);
+                    } else if (t.type === 'river') {
+                        drawSmoothRoute(t.path, "rgba(0,0,255,0.5)", 4);
+                        ctx.fillText(t.name, t.path[0].x + 5, t.path[0].y - 5);
+                    }
+                });
+            }
+            studentMarkings.forEach(m => {
+                let x = (m.type === 'location') ? m.x : m.path[0].x;
+                let y = (m.type === 'location') ? m.y : m.path[0].y;
+                ctx.strokeStyle = "blue"; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + 20, y - 20); ctx.stroke();
+                ctx.fillText(m.name, x + 25, y - 25);
+                if (m.type === 'location') {
+                    ctx.beginPath(); ctx.arc(m.x, m.y, 6, 0, Math.PI * 2); ctx.fill();
+                } else {
+                    drawSmoothRoute(m.path, "#0000FF", 3);
+                }
+            });
+            if (isDrawing) drawSmoothRoute(currentPath, "blue", 2);
+        }
+
+        function checkAnswers() {
+            studentMarkings.forEach(m => {
+                let isCorrect = false;
+                teacherData.forEach(t => {
+                    if (t.type === m.type && t.name === m.name) {
+                        const dist = (m.type === 'location') ? Math.hypot(m.x - t.x, m.y - t.y) : Math.hypot(m.path[0].x - t.path[0].x, m.path[0].y - t.path[0].y);
+                        if (dist < threshold) isCorrect = true;
+                    }
+                });
+                ctx.fillStyle = isCorrect ? "green" : "red";
+                ctx.font = "bold 16px Arial";
+                ctx.fillText(isCorrect ? "✅" : "❌", m.type === 'location' ? m.x - 12 : m.path[0].x - 12, m.type === 'location' ? m.y - 12 : m.path[0].y - 12);
+            });
+        }
+
+        function adminLogin() { if (prompt("මුරපදය:") === "4112") { isAdmin = true; document.getElementById('loginBtn').style.display = 'none'; document.getElementById('admin-tools').style.display = 'block'; drawAll(); } }
+        function logoutAdmin() { isAdmin = false; adminMode = ''; document.getElementById('loginBtn').style.display = 'block'; document.getElementById('admin-tools').style.display = 'none'; drawAll(); }
+        function saveData() { localStorage.setItem('mapData', JSON.stringify(teacherData)); alert("දත්ත සුරක්ෂිත කරන ලදී."); }
+        function copyStudentLink() { navigator.clipboard.writeText(window.location.href).then(() => alert("ලින්ක් එක කොපි විය!")); }
+        function setThreshold() { let t = prompt("දෝෂ සීමාව:", threshold); if (t) { threshold = parseInt(t); document.getElementById('thresholdVal').innerText = threshold; } }
+        function resetTaskButtons() { document.querySelectorAll('.task-btn').forEach(b => b.classList.remove('active-task')); }
+        function resetStudentWork() { studentMarkings = []; drawAll(); }
+        function clearMap() { if(confirm("සියලුම දත්ත මකා දැමීමට අවශ්‍යද?")) { localStorage.removeItem('mapData'); localStorage.removeItem('appTitle'); localStorage.removeItem('mapImgSrc'); location.reload(); } }
+        function setAdminMode(m) { adminMode = m; alert(m === 'location' ? "දැන් සිතියම මත ස්ථානයක් ලකුණු කරන්න." : "දැන් සිතියම මත ගංගාව අඳින්න."); }
+    </script>
+</body>
+</html>
